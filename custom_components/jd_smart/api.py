@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from dataclasses import dataclass
 from datetime import datetime
@@ -53,10 +52,6 @@ WJLOGIN_RANDOM_KEY_ALPHABET = (
     "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 )
 WANGYIN_HANDSHAKE_URL = "http://aks.jdpay.com/handshake"
-# The gateway drops a share of valid packets with ``code 604``; a fresh
-# handshake usually succeeds, so retry a few times with backoff.
-WANGYIN_MAX_ATTEMPTS = 5
-WANGYIN_RETRY_DELAY = 0.4
 WANGYIN_SEED_WRAP_KEY = bytes.fromhex(
     "1234567890ABCDEF1234567890ABCDEF"
     "1234567890ABCDEF1234567890ABCDEF"
@@ -810,59 +805,31 @@ class JdSmartClient:
         path: str,
         raw_body: str,
     ) -> dict[str, Any]:
-        """POST a Wangyin-encrypted request, rotating the session on failure.
-
-        The gateway rejects a proportion of otherwise valid packets with
-        ``code 604 / decrypt failed`` - measured at roughly 38% per attempt
-        against a live account, independently of the payload, the device
-        state, the elapsed time and the transport. Because the handshake is
-        cheap, the only reliable strategy is to re-handshake and resend;
-        a fresh session succeeds far more often than a reused one, and the
-        failure probability compounds per attempt (0.38^n). Two attempts left
-        roughly a 14% chance of surfacing an error to the user, which matches
-        the intermittent "Unable to control JD Smart" reports. Allow enough
-        attempts to make that residual negligible while still failing fast
-        when the gateway is genuinely unreachable.
-        """
-        last_error: JdSmartDecryptError | None = None
-
-        for attempt in range(WANGYIN_MAX_ATTEMPTS):
-            # Always encrypt with a session that has not just been rejected.
+        """POST encrypted, then retry the original request on decrypt failure."""
+        raw_query = _json_dumps(self._public_query())
+        ep = await self._async_wangyin_encode(raw_query)
+        encrypted_body = await self._async_wangyin_encode(raw_body)
+        wrapped_body = _encrypted_body_json(encrypted_body)
+        url = f"{JD_SMART_BASE_URL}{path}?ep={quote(ep, safe='')}"
+        try:
+            return await self._request_json(
+                url,
+                wrapped_body,
+                headers=self._headers(raw_body),
+            )
+        except JdSmartDecryptError:
             self._wangyin_session = None
-            raw_query = _json_dumps(self._public_query())
-            ep = await self._async_wangyin_encode(raw_query)
-            encrypted_body = await self._async_wangyin_encode(raw_body)
-            wrapped_body = _encrypted_body_json(encrypted_body)
-            url = f"{JD_SMART_BASE_URL}{path}?ep={quote(ep, safe='')}"
-            try:
-                return await self._request_json(
-                    url,
-                    wrapped_body,
-                    headers=self._headers(raw_body),
-                )
-            except JdSmartDecryptError as err:
-                last_error = err
-                self._wangyin_session = None
-                LOGGER.warning(
-                    "JD Smart Wangyin decrypt failed (attempt %s/%s): path=%s",
-                    attempt + 1,
-                    WANGYIN_MAX_ATTEMPTS,
-                    path,
-                )
-                if attempt + 1 < WANGYIN_MAX_ATTEMPTS:
-                    await asyncio.sleep(WANGYIN_RETRY_DELAY * (attempt + 1))
-            except JdSmartError as err:
-                self._wangyin_session = None
-                raise err
-
-        LOGGER.warning(
-            "JD Smart Wangyin decrypt failed after %s attempts: path=%s",
-            WANGYIN_MAX_ATTEMPTS,
-            path,
-        )
-        raise JdSmartDecryptError(
-            f"Wangyin decrypt failed after {WANGYIN_MAX_ATTEMPTS} attempts"
-        ) from last_error
+            LOGGER.warning(
+                "JD Smart Wangyin decrypt failed; retrying plain request: path=%s",
+                path,
+            )
+            headers = self._headers(raw_body)
+            headers.pop("ef")
+            plain_url = f"{JD_SMART_BASE_URL}{path}?{urlencode(self._public_query())}"
+            return await self._request_json(plain_url, raw_body, headers=headers)
+        except JdSmartError:
+            self._wangyin_session = None
+            raise
 
     async def _request_json(
         self,
@@ -916,7 +883,9 @@ class JdSmartClient:
         except json.JSONDecodeError as err:
             raise JdSmartCannotConnectError("Invalid JSON response") from err
 
-        if str(payload.get("code", "")) == "604":
+        if str(payload.get("code", "")) == "604" or str(
+            payload.get("status", "")
+        ) == "100":
             raise JdSmartDecryptError(payload.get("msg", "Wangyin decrypt failed"))
 
         error = payload.get("error")

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from homeassistant.components import persistent_notification
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import JdSmartClient, JdSmartCredentials, JdSmartDeviceProfile
+from .app_version import async_resolve_app_version
 from .const import (
-    CONF_APP_VERSION,
+    CONF_LAST_APP_VERSION,
     CONF_CATEGORY_ID,
     CONF_CATEGORY_NAME,
     CONF_CHANNEL,
@@ -28,7 +32,6 @@ from .const import (
     CONF_SGM_CONTEXT,
     CONF_TGT,
     CONF_USER_AGENT,
-    DEFAULT_APP_VERSION,
     DEFAULT_CHANNEL,
     DEFAULT_DEVICE_ID,
     DEFAULT_DEVICE_MODEL,
@@ -58,6 +61,18 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: JdSmartConfigEntry) -> bool:
     """Set up JD Smart from a config entry."""
+    version_data = {CONF_LAST_APP_VERSION: entry.data.get(CONF_LAST_APP_VERSION)}
+    app_version = await async_resolve_app_version(
+        async_get_clientsession(hass), version_data
+    )
+    if version_data.get(CONF_LAST_APP_VERSION) != entry.data.get(CONF_LAST_APP_VERSION):
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_LAST_APP_VERSION: version_data[CONF_LAST_APP_VERSION],
+            },
+        )
     client = JdSmartClient(
         async_get_clientsession(hass),
         JdSmartCredentials(
@@ -68,7 +83,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: JdSmartConfigEntry) -> b
         ),
         JdSmartDeviceProfile(
             device_id=entry.data.get(CONF_DEVICE_ID, DEFAULT_DEVICE_ID),
-            app_version=entry.data.get(CONF_APP_VERSION, DEFAULT_APP_VERSION),
+            app_version=app_version,
             platform=entry.data.get(CONF_PLATFORM, DEFAULT_PLATFORM),
             device_model=entry.data.get(CONF_DEVICE_MODEL, DEFAULT_DEVICE_MODEL),
             platform_version=entry.data.get(
@@ -119,12 +134,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: JdSmartConfigEntry) -> b
         auth_retry_manager=auth_retry_manager,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    async def async_refresh_version(now: datetime) -> None:
+        await _async_refresh_app_version(hass, entry, client, now)
+
+    entry.runtime_data.version_refresh_cancel = async_track_time_interval(
+        hass,
+        async_refresh_version,
+        timedelta(days=1),
+        cancel_on_shutdown=True,
+    )
     return True
+
+
+async def _async_refresh_app_version(
+    hass: HomeAssistant,
+    entry: JdSmartConfigEntry,
+    client: JdSmartClient,
+    _now: datetime,
+) -> None:
+    """Keep the active client and persisted cache in sync with MyApp."""
+    data = {CONF_LAST_APP_VERSION: entry.data.get(CONF_LAST_APP_VERSION)}
+    client.profile.app_version = await async_resolve_app_version(
+        async_get_clientsession(hass), data
+    )
+    if data.get(CONF_LAST_APP_VERSION) != entry.data.get(CONF_LAST_APP_VERSION):
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_LAST_APP_VERSION: data[CONF_LAST_APP_VERSION],
+            },
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: JdSmartConfigEntry) -> bool:
     """Unload a config entry."""
     if runtime_data := getattr(entry, "runtime_data", None):
+        if runtime_data.version_refresh_cancel:
+            runtime_data.version_refresh_cancel()
         runtime_data.auth_retry_manager.async_shutdown()
         for coordinator in runtime_data.coordinators.values():
             await coordinator.async_shutdown()

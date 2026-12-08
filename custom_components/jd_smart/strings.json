@@ -24,7 +24,6 @@
       "user": {
         "data": {
           "curl": "Paste curl command (optional)",
-          "app_version": "App version",
           "channel": "Channel",
           "cookie": "Cookie",
           "device_id": "Device ID",
@@ -38,7 +37,6 @@
         },
         "data_description": {
           "curl": "Paste the whole JD Smart app curl request. Cookie, tgt, Sgm-Context, User-Agent and the platform values are filled in automatically. Explicitly entered fields take precedence.",
-          "app_version": "App version from the working capture.",
           "channel": "Request channel from the working capture.",
           "cookie": "Cookie copied from the JD Smart app capture.",
           "device_id": "Public request device_id. Leave empty to generate one.",
@@ -60,7 +58,6 @@
       },
       "reauth_confirm": {
         "data": {
-          "app_version": "App version",
           "channel": "Channel",
           "cookie": "Cookie",
           "device_id": "Device ID",

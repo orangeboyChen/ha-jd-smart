@@ -96,7 +96,7 @@ https://api.smart.jd.com/c/service/integration/v1/getDeviceSnapshot_v1
 
 `app_version`
 
-请求 URL 中的 `app_version` 参数，同时也对应 `appversion` 请求头。
+集成会从[腾讯应用宝的京东小家页面](https://sj.qq.com/appdetail/com.jd.iots)自动获取，配置账号时、启动时及运行期间每天检查一次。获取失败时使用上次成功获取的版本；若从未成功获取，则使用 `2.5.1`。
 
 `device_model`
 
@@ -118,7 +118,7 @@ https://api.smart.jd.com/c/service/integration/v1/getDeviceSnapshot_v1
 
 不必逐项抄写，表单顶部的 `curl` 输入框可以直接粘贴 App 抓包得到的整条请求。
 集成会自动解析并填入 `Cookie`、`tgt`、`Sgm-Context`、`User-Agent`、
-`platform`、`app_version`、`device_model`、`platform_version`、`device_id`
+`platform`、`device_model`、`platform_version`、`device_id`
 和 `channel`。账号 PIN 会从 Cookie 里的 `pt_pin` 自动提取，
 因为刷新 token 时必须用到它。
 

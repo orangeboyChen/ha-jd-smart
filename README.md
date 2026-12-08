@@ -102,7 +102,7 @@ The exact `plat` query parameter from your capture. Do not guess this value. The
 
 `app_version`
 
-The `app_version` query parameter and `appversion` request header.
+Fetched automatically from the [JD Smart listing on Tencent MyApp](https://sj.qq.com/appdetail/com.jd.iots). The integration checks when configuring an account, at startup, and once a day while running. If the listing is unavailable, it uses the last successfully fetched version; without one, it uses `2.5.1`.
 
 `device_model`
 
@@ -126,7 +126,7 @@ The request `User-Agent` header.
 Instead of copying every field by hand you can paste the whole request from
 your app capture into the `curl` box at the top of the form. The integration
 parses it and fills in `Cookie`, `tgt`, `Sgm-Context`, `User-Agent`, `platform`,
-`app_version`, `device_model`, `platform_version`, `device_id` and `channel`.
+`device_model`, `platform_version`, `device_id` and `channel`.
 The account PIN is taken from the `pt_pin` cookie, which the token refresh
 requires.
 

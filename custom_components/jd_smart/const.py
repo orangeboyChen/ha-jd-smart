@@ -19,6 +19,7 @@ AUTH_REFRESH_RETRY_DELAYS = (
 )
 
 CONF_APP_VERSION = "app_version"
+CONF_LAST_APP_VERSION = "last_app_version"
 CONF_CATEGORY_ID = "category_id"
 CONF_CATEGORY_NAME = "category_name"
 CONF_CHANNEL = "channel"

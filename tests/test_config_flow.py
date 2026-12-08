@@ -11,10 +11,13 @@ from custom_components.jd_smart.config_flow import (
     JdSmartAcConfigFlow,
     _apply_curl,
     _clean_input,
+    _client_from_data,
     _require_auth_fields,
+    _schema,
 )
 from custom_components.jd_smart.const import (
     CONF_APP_VERSION,
+    CONF_LAST_APP_VERSION,
     CONF_CHANNEL,
     CONF_COOKIE,
     CONF_CURL,
@@ -167,7 +170,26 @@ def test_curl_values_fill_only_blank_form_fields() -> None:
     assert merged[CONF_TGT] == "TYPED-TGT"
     assert merged[CONF_COOKIE].startswith("pt_key=app_openKEY")
     assert merged[CONF_USER_AGENT] == "ios"
+    assert CONF_APP_VERSION not in merged
     assert CONF_CURL not in merged
+
+
+def test_app_version_is_not_requested_in_config_form() -> None:
+    """Version selection is automatic even for existing config entries."""
+    assert all(key.schema != CONF_APP_VERSION for key in _schema().schema)
+
+
+async def test_client_uses_fallback_for_invalid_cached_version(hass) -> None:
+    """A malformed saved value must not reach the JD request signature."""
+    data = _clean_input(
+        {
+            CONF_COOKIE: "cookie",
+            CONF_TGT: "tgt",
+            CONF_LAST_APP_VERSION: "bad-version",
+            CONF_APP_VERSION: "2.4.0",
+        }
+    )
+    assert _client_from_data(hass, data).profile.app_version == "2.5.1"
 
 
 def test_apply_curl_without_text_is_a_noop() -> None:

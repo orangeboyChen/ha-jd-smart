@@ -21,6 +21,7 @@ from custom_components.jd_smart.api import (
     JdSmartDecryptError,
     JdSmartDeviceProfile,
     JdSmartError,
+    JdSmartLoginExpiredError,
     JdSmartTokenRefreshError,
 )
 
@@ -108,6 +109,20 @@ async def test_snapshot_reports_http_status() -> None:
     session = _Session(response=_Response(HTTPStatus.BAD_GATEWAY, "bad gateway"))
 
     with pytest.raises(JdSmartCannotConnectError, match="502"):
+        await _client(session).async_get_snapshot("feed-id")
+
+
+async def test_snapshot_classifies_expired_login() -> None:
+    """The cloud's -4 error triggers the authentication recovery path."""
+    session = _Session(
+        response=_Response(
+            HTTPStatus.OK,
+            '{"status":-4,"error":{"errorCode":-4,'
+            '"errorInfo":"登录已过期，请重新登录"}}',
+        )
+    )
+
+    with pytest.raises(JdSmartLoginExpiredError, match="登录已过期"):
         await _client(session).async_get_snapshot("feed-id")
 
 

@@ -20,6 +20,7 @@ from .api import (
     JdSmartCannotConnectError,
     JdSmartClient,
     JdSmartError,
+    JdSmartLoginExpiredError,
     JdSmartSnapshot,
     JdSmartTokenRefreshError,
 )
@@ -255,6 +256,9 @@ class JdSmartCoordinator(DataUpdateCoordinator[JdSmartSnapshot]):
             if not await self.auth_retry_manager.async_handle_auth_failure(
                 failed_tgt, err
             ):
+                if isinstance(err, JdSmartLoginExpiredError):
+                    self.auth_retry_manager.async_mark_recovered()
+                    raise ConfigEntryAuthFailed("JD Smart login expired") from err
                 self.auth_retry_pending = True
                 raise UpdateFailed(
                     "JD Smart authentication refresh is scheduled"
@@ -262,6 +266,9 @@ class JdSmartCoordinator(DataUpdateCoordinator[JdSmartSnapshot]):
             try:
                 snapshot = await self._async_fetch_snapshot(digest)
             except JdSmartError as retry_err:
+                if isinstance(retry_err, JdSmartLoginExpiredError):
+                    self.auth_retry_manager.async_mark_recovered()
+                    raise ConfigEntryAuthFailed("JD Smart login expired") from retry_err
                 self.auth_retry_manager.async_schedule_failure(retry_err)
                 self.auth_retry_pending = True
                 raise UpdateFailed(

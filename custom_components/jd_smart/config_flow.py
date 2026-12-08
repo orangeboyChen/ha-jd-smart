@@ -519,9 +519,10 @@ class JdSmartAcConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors={"base": "invalid_curl"},
                 )
             try:
-                await _refresh_auth(self.hass, data)
-            except JdSmartTokenRefreshError:
-                errors["base"] = "token_refresh_failed"
+                first_feed_id = _entry_devices(entry.data)[0][CONF_FEED_ID]
+                await _client_from_data(self.hass, data).async_get_snapshot(
+                    first_feed_id
+                )
             except JdSmartAuthError:
                 errors["base"] = "invalid_auth"
             except JdSmartError:

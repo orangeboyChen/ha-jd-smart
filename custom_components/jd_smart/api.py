@@ -71,6 +71,10 @@ class JdSmartAuthError(JdSmartError):
     """Raised on authentication errors."""
 
 
+class JdSmartLoginExpiredError(JdSmartAuthError):
+    """Raised when JD Smart explicitly requires a new login."""
+
+
 class JdSmartCannotConnectError(JdSmartError):
     """Raised when the cloud cannot be reached."""
 
@@ -803,6 +807,8 @@ class JdSmartClient:
                 error_info,
                 payload.get("status"),
             )
+            if error_code == "-4":
+                raise JdSmartLoginExpiredError(error_info)
             if error_code == "401":
                 raise JdSmartAuthError(error_info)
             raise JdSmartError(error_info)

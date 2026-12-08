@@ -18,6 +18,7 @@ from custom_components.jd_smart.api import (
     JdSmartCannotConnectError,
     JdSmartCredentials,
     JdSmartError,
+    JdSmartLoginExpiredError,
     JdSmartSnapshot,
     JdSmartTokenRefreshError,
 )
@@ -245,6 +246,30 @@ async def test_snapshot_must_validate_refreshed_credentials(hass) -> None:
 
     assert coordinator.auth_retry_pending
     create_notification.assert_called_once()
+
+
+async def test_login_still_expired_after_refresh_requests_reauth(hass) -> None:
+    """A fresh token rejected with -4 requires user authentication."""
+    entry, client, manager = _create_manager(hass)
+    client.async_get_snapshot = AsyncMock(
+        side_effect=JdSmartLoginExpiredError("login expired")
+    )
+    client.async_refresh_token.return_value = ("new-tgt", "new-cookie")
+    coordinator = JdSmartCoordinator(
+        hass,
+        entry,
+        client,
+        "feed-id",
+        "Air conditioner",
+        DEVICE_TYPE_AIR_CONDITIONER,
+        manager,
+    )
+
+    with pytest.raises(ConfigEntryAuthFailed, match="login expired"):
+        await coordinator._async_update_data()
+
+    assert client.async_get_snapshot.await_count == 2
+    assert not coordinator.auth_retry_pending
 
 
 async def test_successful_refresh_persists_and_clears_notification(hass) -> None:

@@ -190,42 +190,70 @@ def _encrypted_client(session: _SequencedSession) -> JdSmartClient:
     "decrypt_reply",
     ['{"code":604,"msg":"decrypt failed"}', '{"status":100}'],
 )
-async def test_control_falls_back_to_original_request(decrypt_reply: str) -> None:
+async def test_wangyin_falls_back_to_original_request(decrypt_reply: str) -> None:
     """Match the app's plain retry after the encrypted gateway rejects a packet."""
-    session = _SequencedSession(
-        [decrypt_reply, '{"status":0,"result":"{\\"control_ret\\":\\"done\\"}"}']
-    )
+    session = _SequencedSession([decrypt_reply, '{"status":0,"result":"{}"}'])
     client = _encrypted_client(session)
+    raw_body = '{"json":{}}'
 
-    assert (
-        await client.async_control_streams("275171688015943473", {"power": 1})
-        is None
-    )
+    payload = await client._request_wangyin_json("/c/service/x", raw_body)
+    assert payload["status"] == 0
 
     assert len(session.calls) == 2
     encrypted_url, encrypted_request = session.calls[0]
     plain_url, plain_request = session.calls[1]
-    assert encrypted_url.startswith(f"https://api.smart.jd.com{CONTROL_PATH}?ep=")
+    assert encrypted_url.startswith("https://api.smart.jd.com/c/service/x?ep=")
     assert encrypted_request["headers"]["ef"] == "1"
-    assert plain_url.startswith(f"https://api.smart.jd.com{CONTROL_PATH}?plat=")
+    assert plain_url.startswith("https://api.smart.jd.com/c/service/x?plat=")
     assert "ep=" not in plain_url
-    assert plain_request["data"] == client._control_body(
-        "275171688015943473", {"power": 1}
-    )
+    assert plain_request["data"] == raw_body
     assert "ef" not in plain_request["headers"]
     assert plain_request["headers"]["tgt"] == "tgt"
     assert client._wangyin_session is None
 
 
 async def test_plain_fallback_stops_after_second_decrypt_failure() -> None:
-    """A failed plain retry reports the error without sending further controls."""
+    """A failed plain retry reports the error without sending further requests."""
     session = _SequencedSession(['{"code":604}', '{"code":604}'])
     client = _encrypted_client(session)
 
     with pytest.raises(JdSmartDecryptError):
-        await client.async_control_streams("feed-id", {"power": 1})
+        await client._request_wangyin_json("/c/service/x", '{"json":{}}')
 
     assert len(session.calls) == 2
+
+
+async def test_control_uses_plain_request_without_handshake() -> None:
+    """App H5 controls use the plain JSON HTTP client from the outset."""
+    session = _SequencedSession(
+        ['{"status":0,"result":"{\\"control_ret\\":\\"done\\"}"}']
+    )
+    client = JdSmartClient(
+        session,  # type: ignore[arg-type]
+        JdSmartCredentials(cookie="cookie", tgt="tgt"),
+        JdSmartDeviceProfile(device_id="device-id"),
+    )
+
+    async def unexpected_handshake():
+        raise AssertionError("Control must not start a Wangyin handshake")
+
+    client._async_start_wangyin_handshake = unexpected_handshake  # type: ignore[method-assign]
+
+    assert (
+        await client.async_control_streams("275171688015943473", {"power": 1})
+        is None
+    )
+
+    assert len(session.calls) == 1
+    url, request = session.calls[0]
+    assert url.startswith(f"https://api.smart.jd.com{CONTROL_PATH}?plat=")
+    assert "ep=" not in url
+    assert request["data"] == client._control_body(
+        "275171688015943473", {"power": 1}
+    )
+    assert "ef" not in request["headers"]
+    assert request["headers"]["tgt"] == "tgt"
+    assert client._wangyin_session is None
 
 
 async def test_wangyin_does_not_retry_non_decrypt_errors() -> None:

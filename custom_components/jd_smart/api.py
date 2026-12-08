@@ -800,6 +800,13 @@ class JdSmartClient:
             self._wangyin_session = await self._async_start_wangyin_handshake()
         return _encode_wangyin_session(plain_text, self._wangyin_session)
 
+    async def _request_plain_json(self, path: str, raw_body: str) -> dict[str, Any]:
+        """POST the original JD Smart request without Wangyin encryption."""
+        headers = self._headers(raw_body)
+        headers.pop("ef")
+        url = f"{JD_SMART_BASE_URL}{path}?{urlencode(self._public_query())}"
+        return await self._request_json(url, raw_body, headers=headers)
+
     async def _request_wangyin_json(
         self,
         path: str,
@@ -823,10 +830,7 @@ class JdSmartClient:
                 "JD Smart Wangyin decrypt failed; retrying plain request: path=%s",
                 path,
             )
-            headers = self._headers(raw_body)
-            headers.pop("ef")
-            plain_url = f"{JD_SMART_BASE_URL}{path}?{urlencode(self._public_query())}"
-            return await self._request_json(plain_url, raw_body, headers=headers)
+            return await self._request_plain_json(path, raw_body)
         except JdSmartError:
             self._wangyin_session = None
             raise
@@ -1019,7 +1023,7 @@ class JdSmartClient:
             commands,
         )
 
-        payload = await self._request_wangyin_json(CONTROL_PATH, raw_body)
+        payload = await self._request_plain_json(CONTROL_PATH, raw_body)
         result = json.loads(payload["result"])
         LOGGER.info(
             "JD Smart control result: feed_id=%s, control_ret=%s, "

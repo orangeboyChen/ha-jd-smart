@@ -12,6 +12,7 @@ from custom_components.jd_smart.config_flow import (
     _apply_curl,
     _clean_input,
     _require_auth_fields,
+    _schema,
 )
 from custom_components.jd_smart.const import (
     CONF_APP_VERSION,
@@ -167,7 +168,13 @@ def test_curl_values_fill_only_blank_form_fields() -> None:
     assert merged[CONF_TGT] == "TYPED-TGT"
     assert merged[CONF_COOKIE].startswith("pt_key=app_openKEY")
     assert merged[CONF_USER_AGENT] == "ios"
+    assert CONF_APP_VERSION not in merged
     assert CONF_CURL not in merged
+
+
+def test_app_version_is_not_requested_in_config_form() -> None:
+    """Version selection is automatic even for existing config entries."""
+    assert all(key.schema != CONF_APP_VERSION for key in _schema().schema)
 
 
 def test_apply_curl_without_text_is_a_noop() -> None:

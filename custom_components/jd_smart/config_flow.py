@@ -23,8 +23,10 @@ from .api import (
     JdSmartError,
     JdSmartTokenRefreshError,
 )
+from .app_version import async_resolve_app_version
 from .const import (
     CONF_APP_VERSION,
+    CONF_LAST_APP_VERSION,
     CONF_CATEGORY_ID,
     CONF_CATEGORY_NAME,
     CONF_CHANNEL,
@@ -68,11 +70,11 @@ AUTH_KEYS = (
     CONF_SGM_CONTEXT,
     CONF_DEVICE_ID,
     CONF_PLATFORM,
-    CONF_APP_VERSION,
     CONF_DEVICE_MODEL,
     CONF_PLATFORM_VERSION,
     CONF_CHANNEL,
     CONF_USER_AGENT,
+    CONF_LAST_APP_VERSION,
 )
 CONF_ACTION = "action"
 CONF_SELECTED_DEVICES = "selected_devices"
@@ -118,10 +120,6 @@ def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 CONF_PLATFORM, default=defaults.get(CONF_PLATFORM, DEFAULT_PLATFORM)
             ): str,
             vol.Optional(
-                CONF_APP_VERSION,
-                default=defaults.get(CONF_APP_VERSION, DEFAULT_APP_VERSION),
-            ): str,
-            vol.Optional(
                 CONF_DEVICE_MODEL,
                 default=defaults.get(CONF_DEVICE_MODEL, DEFAULT_DEVICE_MODEL),
             ): str,
@@ -153,11 +151,16 @@ def _apply_curl(user_input: dict[str, Any]) -> dict[str, Any]:
     ValueError when the pasted text is unusable.
     """
     curl_text = str(user_input.get(CONF_CURL) or "").strip()
-    data = {key: value for key, value in user_input.items() if key != CONF_CURL}
+    data = {
+        key: value
+        for key, value in user_input.items()
+        if key not in (CONF_CURL, CONF_APP_VERSION)
+    }
     if not curl_text:
         return data
 
     parsed = parse_curl_command(curl_text)
+    parsed.pop(CONF_APP_VERSION, None)
     for key, value in parsed.items():
         if not data.get(key):
             data[key] = value
@@ -176,9 +179,9 @@ def _require_auth_fields(data: dict[str, Any]) -> None:
 def _clean_input(user_input: dict[str, Any]) -> dict[str, Any]:
     """Clean user input and fill defaults."""
     data = {key: value for key, value in user_input.items() if value != ""}
+    data.pop(CONF_APP_VERSION, None)
     data.setdefault(CONF_DEVICE_ID, DEFAULT_DEVICE_ID or str(secrets.randbelow(10**20)))
     data.setdefault(CONF_PLATFORM, DEFAULT_PLATFORM)
-    data.setdefault(CONF_APP_VERSION, DEFAULT_APP_VERSION)
     data.setdefault(CONF_DEVICE_MODEL, DEFAULT_DEVICE_MODEL)
     data.setdefault(CONF_PLATFORM_VERSION, DEFAULT_PLATFORM_VERSION)
     data.setdefault(CONF_CHANNEL, DEFAULT_CHANNEL)
@@ -198,7 +201,7 @@ def _client_from_data(hass: HomeAssistant, data: dict[str, Any]) -> JdSmartClien
         ),
         JdSmartDeviceProfile(
             device_id=data[CONF_DEVICE_ID],
-            app_version=data[CONF_APP_VERSION],
+            app_version=data.get(CONF_LAST_APP_VERSION, DEFAULT_APP_VERSION),
             platform=data[CONF_PLATFORM],
             device_model=data[CONF_DEVICE_MODEL],
             platform_version=data[CONF_PLATFORM_VERSION],
@@ -317,7 +320,11 @@ class JdSmartAcConfigFlow(ConfigFlow, domain=DOMAIN):
                     data_schema=_schema(user_input),
                     errors={"base": "invalid_curl"},
                 )
+            if entry := _primary_entry(self._async_current_entries()):
+                if cached := entry.data.get(CONF_LAST_APP_VERSION):
+                    data[CONF_LAST_APP_VERSION] = cached
             try:
+                await async_resolve_app_version(async_get_clientsession(self.hass), data)
                 await _refresh_auth(self.hass, data)
                 devices = await _fetch_devices(self.hass, data)
             except JdSmartTokenRefreshError:
@@ -366,6 +373,7 @@ class JdSmartAcConfigFlow(ConfigFlow, domain=DOMAIN):
 
         try:
             data = dict(entry.data)
+            await async_resolve_app_version(async_get_clientsession(self.hass), data)
             await _refresh_auth(self.hass, data)
         except JdSmartTokenRefreshError as err:
             LOGGER.error("JD Smart token refresh failed from config flow: %s", err)
@@ -389,6 +397,7 @@ class JdSmartAcConfigFlow(ConfigFlow, domain=DOMAIN):
 
         data = dict(entry.data)
         try:
+            await async_resolve_app_version(async_get_clientsession(self.hass), data)
             devices = await _fetch_devices(self.hass, data)
         except JdSmartTokenRefreshError:
             return self.async_show_form(
@@ -519,6 +528,7 @@ class JdSmartAcConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors={"base": "invalid_curl"},
                 )
             try:
+                await async_resolve_app_version(async_get_clientsession(self.hass), data)
                 first_feed_id = _entry_devices(entry.data)[0][CONF_FEED_ID]
                 await _client_from_data(self.hass, data).async_get_snapshot(
                     first_feed_id

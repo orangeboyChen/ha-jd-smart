@@ -47,6 +47,7 @@ class JdSmartRuntimeData:
     client: JdSmartClient
     coordinators: dict[str, JdSmartCoordinator]
     auth_retry_manager: JdSmartAuthRetryManager
+    version_refresh_cancel: Callable[[], None] | None = None
 
 
 class JdSmartAuthRetryManager:

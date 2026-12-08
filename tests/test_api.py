@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from http import HTTPStatus
-import json
 from typing import Any
 from unittest.mock import Mock
 
@@ -13,8 +12,8 @@ from aiohttp.client_reqrep import ConnectionKey
 from multidict import CIMultiDict
 
 from custom_components.jd_smart.api import (
+    CONTROL_PATH,
     REQUEST_TIMEOUT,
-    WANGYIN_MAX_ATTEMPTS,
     JdSmartCannotConnectError,
     JdSmartClient,
     JdSmartCredentials,
@@ -158,106 +157,113 @@ async def test_token_refresh_reports_failure_reason() -> None:
     assert session.calls[0]["timeout"] is REQUEST_TIMEOUT
 
 
-class _FlakySession:
-    """Fail the first ``failures`` posts with 604, then succeed."""
+class _SequencedSession:
+    """Record POSTs and return responses in order."""
 
-    def __init__(self, failures: int) -> None:
-        """Configure how many leading posts fail."""
-        self.failures = failures
-        self.posts = 0
+    def __init__(self, responses: list[str]) -> None:
+        self.responses = responses
+        self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def post(self, _url: str, **_kwargs: Any) -> _RequestContext:
-        """Return a 604 body for the configured failures, else a success."""
-        self.posts += 1
-        if self.posts <= self.failures:
-            return _RequestContext(
-                _Response(HTTPStatus.OK, '{"code": 604, "msg": "decrypt failed"}')
-            )
-        return _RequestContext(
-            _Response(
-                HTTPStatus.OK,
-                json.dumps({"status": 0, "error": None, "result": "{}"}),
-            )
-        )
+    def post(self, url: str, **kwargs: Any) -> _RequestContext:
+        self.calls.append((url, kwargs))
+        return _RequestContext(_Response(HTTPStatus.OK, self.responses.pop(0)))
 
 
-async def test_wangyin_retries_through_transient_decrypt_failures() -> None:
-    """A rejected packet is retried with a fresh session and eventually succeeds."""
-    session = _FlakySession(failures=3)
+def _encrypted_client(session: _SequencedSession) -> JdSmartClient:
+    """Build a client with a local Wangyin session for request tests."""
     client = JdSmartClient(
         session,  # type: ignore[arg-type]
         JdSmartCredentials(cookie="cookie", tgt="tgt"),
         JdSmartDeviceProfile(device_id="device-id"),
     )
 
-    # Stub the handshake so no network is touched; every retry rotates it.
-    handshakes = 0
-
     async def fake_handshake():
-        nonlocal handshakes
-        handshakes += 1
         from custom_components.jd_smart.api import _WangyinSession
 
         return _WangyinSession(bytes(0x50), bytes(32))
 
     client._async_start_wangyin_handshake = fake_handshake  # type: ignore[method-assign]
+    return client
 
-    payload = await client._request_wangyin_json("/c/service/x", '{"json":{}}')
 
+@pytest.mark.parametrize(
+    "decrypt_reply",
+    ['{"code":604,"msg":"decrypt failed"}', '{"status":100}'],
+)
+async def test_wangyin_falls_back_to_original_request(decrypt_reply: str) -> None:
+    """Match the app's plain retry after the encrypted gateway rejects a packet."""
+    session = _SequencedSession([decrypt_reply, '{"status":0,"result":"{}"}'])
+    client = _encrypted_client(session)
+    raw_body = '{"json":{}}'
+
+    payload = await client._request_wangyin_json("/c/service/x", raw_body)
     assert payload["status"] == 0
-    assert session.posts == 4, "expected 3 failures then one success"
-    assert handshakes == 4, "each attempt must handshake afresh"
+
+    assert len(session.calls) == 2
+    encrypted_url, encrypted_request = session.calls[0]
+    plain_url, plain_request = session.calls[1]
+    assert encrypted_url.startswith("https://api.smart.jd.com/c/service/x?ep=")
+    assert encrypted_request["headers"]["ef"] == "1"
+    assert plain_url.startswith("https://api.smart.jd.com/c/service/x?plat=")
+    assert "ep=" not in plain_url
+    assert plain_request["data"] == raw_body
+    assert "ef" not in plain_request["headers"]
+    assert plain_request["headers"]["tgt"] == "tgt"
+    assert client._wangyin_session is None
 
 
-async def test_wangyin_gives_up_after_max_attempts() -> None:
-    """A permanently failing gateway raises instead of retrying forever."""
-    session = _FlakySession(failures=99)
-    client = JdSmartClient(
-        session,  # type: ignore[arg-type]
-        JdSmartCredentials(cookie="cookie", tgt="tgt"),
-        JdSmartDeviceProfile(device_id="device-id"),
-    )
+async def test_plain_fallback_stops_after_second_decrypt_failure() -> None:
+    """A failed plain retry reports the error without sending further requests."""
+    session = _SequencedSession(['{"code":604}', '{"code":604}'])
+    client = _encrypted_client(session)
 
-    async def fake_handshake():
-        from custom_components.jd_smart.api import _WangyinSession
-
-        return _WangyinSession(bytes(0x50), bytes(32))
-
-    client._async_start_wangyin_handshake = fake_handshake  # type: ignore[method-assign]
-
-    with pytest.raises(JdSmartDecryptError, match=f"{WANGYIN_MAX_ATTEMPTS} attempts"):
+    with pytest.raises(JdSmartDecryptError):
         await client._request_wangyin_json("/c/service/x", '{"json":{}}')
 
-    assert session.posts == WANGYIN_MAX_ATTEMPTS
+    assert len(session.calls) == 2
+
+
+async def test_control_uses_plain_request_without_handshake() -> None:
+    """App H5 controls use the plain JSON HTTP client from the outset."""
+    session = _SequencedSession(
+        ['{"status":0,"result":"{\\"control_ret\\":\\"done\\"}"}']
+    )
+    client = JdSmartClient(
+        session,  # type: ignore[arg-type]
+        JdSmartCredentials(cookie="cookie", tgt="tgt"),
+        JdSmartDeviceProfile(device_id="device-id"),
+    )
+
+    async def unexpected_handshake():
+        raise AssertionError("Control must not start a Wangyin handshake")
+
+    client._async_start_wangyin_handshake = unexpected_handshake  # type: ignore[method-assign]
+
+    assert (
+        await client.async_control_streams("275171688015943473", {"power": 1})
+        is None
+    )
+
+    assert len(session.calls) == 1
+    url, request = session.calls[0]
+    assert url.startswith(f"https://api.smart.jd.com{CONTROL_PATH}?plat=")
+    assert "ep=" not in url
+    assert request["data"] == client._control_body(
+        "275171688015943473", {"power": 1}
+    )
+    assert "ef" not in request["headers"]
+    assert request["headers"]["tgt"] == "tgt"
+    assert client._wangyin_session is None
 
 
 async def test_wangyin_does_not_retry_non_decrypt_errors() -> None:
-    """Real API errors fail immediately rather than burning retries."""
-    class _Failing(_FlakySession):
-        def post(self, _url: str, **_kwargs: Any) -> _RequestContext:
-            self.posts += 1
-            return _RequestContext(
-                _Response(
-                    HTTPStatus.OK,
-                    '{"status": -3, "error": {"errorCode": "-3", "errorInfo": "busy"}}',
-                )
-            )
-
-    session = _Failing(failures=0)
-    client = JdSmartClient(
-        session,  # type: ignore[arg-type]
-        JdSmartCredentials(cookie="cookie", tgt="tgt"),
-        JdSmartDeviceProfile(device_id="device-id"),
+    """Real API errors fail immediately without a plain control request."""
+    session = _SequencedSession(
+        ['{"status":-3,"error":{"errorCode":"-3","errorInfo":"busy"}}']
     )
-
-    async def fake_handshake():
-        from custom_components.jd_smart.api import _WangyinSession
-
-        return _WangyinSession(bytes(0x50), bytes(32))
-
-    client._async_start_wangyin_handshake = fake_handshake  # type: ignore[method-assign]
+    client = _encrypted_client(session)
 
     with pytest.raises(JdSmartError, match="busy"):
         await client._request_wangyin_json("/c/service/x", '{"json":{}}')
 
-    assert session.posts == 1, "non-decrypt errors must not be retried"
+    assert len(session.calls) == 1

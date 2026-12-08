@@ -14,9 +14,15 @@ from custom_components.jd_smart.app_version import (
     APP_DETAIL_URL,
     async_fetch_app_version,
     async_resolve_app_version,
+    cached_app_version,
     parse_app_version,
 )
-from custom_components.jd_smart.const import CONF_LAST_APP_VERSION, DOMAIN
+from custom_components.jd_smart.const import (
+    CONF_COOKIE,
+    CONF_LAST_APP_VERSION,
+    CONF_TGT,
+    DOMAIN,
+)
 
 
 def _page(apps: list[dict]) -> str:
@@ -71,6 +77,12 @@ async def test_resolve_version_caches_success_and_uses_previous_or_fallback() ->
         assert await async_resolve_app_version(Mock(), {}) == "2.5.1"
 
 
+def test_invalid_cache_and_legacy_manual_version_use_fallback() -> None:
+    """Only a valid successfully fetched version is used for API requests."""
+    assert cached_app_version({CONF_LAST_APP_VERSION: "invalid"}) == "2.5.1"
+    assert cached_app_version({"app_version": "2.4.0"}) == "2.5.1"
+
+
 async def test_daily_refresh_updates_client_and_persisted_cache(hass) -> None:
     """An active client adopts a newly published version without a restart."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LAST_APP_VERSION: "2.5.1"})
@@ -86,3 +98,29 @@ async def test_daily_refresh_updates_client_and_persisted_cache(hass) -> None:
         assert entry.data[CONF_LAST_APP_VERSION] == "2.6.0"
         await _async_refresh_app_version(hass, entry, client, Mock())
         assert client.profile.app_version == "2.6.0"
+
+
+async def test_daily_refresh_preserves_credentials_changed_during_fetch(hass) -> None:
+    """The version fetch must not overwrite a concurrent token refresh."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COOKIE: "old", CONF_TGT: "old", CONF_LAST_APP_VERSION: "2.5.1"},
+    )
+    entry.add_to_hass(hass)
+    client = Mock()
+
+    async def fetch(_session):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_COOKIE: "new", CONF_TGT: "new"}
+        )
+        return "2.6.0"
+
+    with patch(
+        "custom_components.jd_smart.app_version.async_fetch_app_version",
+        side_effect=fetch,
+    ):
+        await _async_refresh_app_version(hass, entry, client, Mock())
+
+    assert entry.data[CONF_COOKIE] == "new"
+    assert entry.data[CONF_TGT] == "new"
+    assert entry.data[CONF_LAST_APP_VERSION] == "2.6.0"

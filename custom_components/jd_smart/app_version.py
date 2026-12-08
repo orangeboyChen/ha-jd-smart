@@ -68,6 +68,11 @@ async def async_resolve_app_version(session: ClientSession, data: dict) -> str:
     if version := await async_fetch_app_version(session):
         data[CONF_LAST_APP_VERSION] = version
         return version
+    return cached_app_version(data)
+
+
+def cached_app_version(data: dict) -> str:
+    """Return a valid previously fetched version or the fixed fallback."""
     cached = data.get(CONF_LAST_APP_VERSION)
     if isinstance(cached, str) and _VERSION_PATTERN.fullmatch(cached):
         return cached

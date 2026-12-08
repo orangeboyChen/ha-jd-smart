@@ -23,7 +23,7 @@ from .api import (
     JdSmartError,
     JdSmartTokenRefreshError,
 )
-from .app_version import async_resolve_app_version
+from .app_version import async_resolve_app_version, cached_app_version
 from .const import (
     CONF_APP_VERSION,
     CONF_LAST_APP_VERSION,
@@ -46,7 +46,6 @@ from .const import (
     CONF_SGM_CONTEXT,
     CONF_TGT,
     CONF_USER_AGENT,
-    DEFAULT_APP_VERSION,
     DEFAULT_CHANNEL,
     DEFAULT_DEVICE_ID,
     DEFAULT_DEVICE_MODEL,
@@ -201,7 +200,7 @@ def _client_from_data(hass: HomeAssistant, data: dict[str, Any]) -> JdSmartClien
         ),
         JdSmartDeviceProfile(
             device_id=data[CONF_DEVICE_ID],
-            app_version=data.get(CONF_LAST_APP_VERSION, DEFAULT_APP_VERSION),
+            app_version=cached_app_version(data),
             platform=data[CONF_PLATFORM],
             device_model=data[CONF_DEVICE_MODEL],
             platform_version=data[CONF_PLATFORM_VERSION],

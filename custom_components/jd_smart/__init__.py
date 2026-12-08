@@ -61,12 +61,18 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: JdSmartConfigEntry) -> bool:
     """Set up JD Smart from a config entry."""
-    version_data = dict(entry.data)
+    version_data = {CONF_LAST_APP_VERSION: entry.data.get(CONF_LAST_APP_VERSION)}
     app_version = await async_resolve_app_version(
         async_get_clientsession(hass), version_data
     )
     if version_data.get(CONF_LAST_APP_VERSION) != entry.data.get(CONF_LAST_APP_VERSION):
-        hass.config_entries.async_update_entry(entry, data=version_data)
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_LAST_APP_VERSION: version_data[CONF_LAST_APP_VERSION],
+            },
+        )
     client = JdSmartClient(
         async_get_clientsession(hass),
         JdSmartCredentials(
@@ -148,12 +154,18 @@ async def _async_refresh_app_version(
     _now: datetime,
 ) -> None:
     """Keep the active client and persisted cache in sync with MyApp."""
-    data = dict(entry.data)
+    data = {CONF_LAST_APP_VERSION: entry.data.get(CONF_LAST_APP_VERSION)}
     client.profile.app_version = await async_resolve_app_version(
         async_get_clientsession(hass), data
     )
     if data.get(CONF_LAST_APP_VERSION) != entry.data.get(CONF_LAST_APP_VERSION):
-        hass.config_entries.async_update_entry(entry, data=data)
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_LAST_APP_VERSION: data[CONF_LAST_APP_VERSION],
+            },
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: JdSmartConfigEntry) -> bool:
